@@ -24,7 +24,31 @@
                 </select>
               </label>
               <label>Accent <input id="accent-choice" type="color" value="#bf5420" aria-label="Accent color" /></label>
+              <button class="typography-toggle" type="button" data-typography-toggle aria-controls="typography-panel" aria-expanded="false" title="Choose font and size">Aa</button>
               <span class="topbar-note">LOCAL LIBRARY</span>
+            </div>
+            <div class="typography-panel" id="typography-panel" data-typography-panel hidden>
+              <label for="font-choice">Font</label>
+              <select id="font-choice" aria-label="Font family">
+                <option value="Segoe UI">Segoe UI</option>
+                <option value="Arial">Arial</option>
+                <option value="Verdana">Verdana</option>
+                <option value="Tahoma">Tahoma</option>
+                <option value="Georgia">Georgia</option>
+                <option value="Consolas">Consolas</option>
+                <option value="DM Sans">DM Sans</option>
+                <option value="Inter">Inter</option>
+              </select>
+              <label for="font-size-choice">Text size</label>
+              <select id="font-size-choice" aria-label="Text size">
+                <option value="11">11 px</option>
+                <option value="12">12 px</option>
+                <option value="13" selected>13 px</option>
+                <option value="14">14 px</option>
+                <option value="15">15 px</option>
+                <option value="16">16 px</option>
+                <option value="18">18 px</option>
+              </select>
             </div>
           </header>
 
@@ -50,7 +74,10 @@
                   <h2>Saved playlist</h2>
                   <div class="subtle"><span data-playlist-count>0 tracks</span> · saved on this device</div>
                 </div>
-                <button class="add-button" type="button" data-add-files><span class="plus" aria-hidden="true">+</span>Add tracks</button>
+                <div class="page-heading-actions">
+                  <input class="playlist-search" type="search" data-playlist-search placeholder="Search playlist" aria-label="Search playlist; press Enter to play the first match" />
+                  <button class="add-button" type="button" data-add-files><span class="plus" aria-hidden="true">+</span>Add tracks</button>
+                </div>
               </div>
 
               <div class="track-head" aria-hidden="true">
@@ -59,6 +86,7 @@
               </div>
               <ol class="track-list" data-track-list aria-label="Saved playlist"></ol>
               <p class="empty-state" data-empty>Your library is empty. Add audio files to start a playlist.</p>
+              <p class="search-empty" data-no-search-results aria-live="polite" hidden>No tracks match your search.</p>
               <p class="hint">Drop audio files here to add them to this playlist.</p>
               <p class="playlist-status" data-playlist-status aria-live="polite">Choose a track to start playing</p>
             </main>

@@ -3,9 +3,25 @@ const root = document.getElementById("audio-player-directions");
 const playerElement = root.querySelector("[data-player]");
 const trackList = root.querySelector("[data-track-list]");
 const emptyState = root.querySelector("[data-empty]");
+const noSearchResults = root.querySelector("[data-no-search-results]");
+const playlistSearch = root.querySelector("[data-playlist-search]");
 const statusText = root.querySelector("[data-playlist-status]");
 const themeChoice = document.getElementById("theme-choice");
 const accentChoice = document.getElementById("accent-choice");
+const fontChoice = document.getElementById("font-choice");
+const fontSizeChoice = document.getElementById("font-size-choice");
+const typographyToggle = root.querySelector("[data-typography-toggle]");
+const typographyPanel = root.querySelector("[data-typography-panel]");
+const fontStacks = {
+  "Segoe UI": '"Segoe UI", Inter, system-ui, sans-serif',
+  Arial: "Arial, sans-serif",
+  Verdana: "Verdana, sans-serif",
+  Tahoma: "Tahoma, sans-serif",
+  Georgia: "Georgia, serif",
+  Consolas: 'Consolas, "Courier New", monospace',
+  "DM Sans": '"DM Sans", sans-serif',
+  Inter: '"Inter", sans-serif',
+};
 let state = null;
 let trackSignature = "";
 
@@ -17,6 +33,13 @@ function formatTime(seconds) {
 
 function trackCount(count) {
   return `${count} ${count === 1 ? "track" : "tracks"}`;
+}
+
+function searchMatches(playlist) {
+  const query = playlistSearch.value.trim().toLocaleLowerCase();
+  return playlist
+    .map((track, index) => ({ track, index }))
+    .filter(({ track }) => !query || `${track.title} ${track.artist}`.toLocaleLowerCase().includes(query));
 }
 
 function makeTrackRow(track, index) {
@@ -62,9 +85,13 @@ function makeTrackRow(track, index) {
 
 function applyAppearance(snapshot) {
   playerElement.style.setProperty("--player-accent", snapshot.accent);
+  root.style.setProperty("--player-font-family", fontStacks[snapshot.fontFamily] ?? fontStacks["Segoe UI"]);
+  root.style.setProperty("--player-font-scale", String(snapshot.fontSize / 13));
   playerElement.style.colorScheme = snapshot.darkTheme ? "dark" : "light";
   themeChoice.value = snapshot.darkTheme ? "dark" : "light";
   accentChoice.value = snapshot.accent;
+  fontChoice.value = snapshot.fontFamily;
+  fontSizeChoice.value = String(snapshot.fontSize);
 }
 
 function render(snapshot, updateAppearance = true) {
@@ -74,14 +101,19 @@ function render(snapshot, updateAppearance = true) {
     node.textContent = count;
   });
   emptyState.hidden = snapshot.playlist.length > 0;
+  const matches = searchMatches(snapshot.playlist);
+  noSearchResults.hidden = snapshot.playlist.length === 0 || matches.length > 0;
   root.querySelector("[data-clear-playlist]").disabled = snapshot.playlist.length === 0;
   statusText.textContent = snapshot.status;
   playerElement.dataset.playing = String(snapshot.playing);
   if (updateAppearance) applyAppearance(snapshot);
 
-  const signature = JSON.stringify(snapshot.playlist.map((track) => [track.path, track.title, track.durationSecs]));
+  const signature = JSON.stringify([
+    matches.map(({ track }) => [track.path, track.title, track.durationSecs]),
+    playlistSearch.value.trim().toLocaleLowerCase(),
+  ]);
   if (signature !== trackSignature) {
-    trackList.replaceChildren(...snapshot.playlist.map(makeTrackRow));
+    trackList.replaceChildren(...matches.map(({ track, index }) => makeTrackRow(track, index)));
     trackSignature = signature;
   }
 
@@ -120,7 +152,11 @@ async function command(name, args) {
 document.addEventListener("click", (event) => {
   const button = event.target.closest("button");
   if (!button) return;
-  if (button.matches("[data-add-files]")) command("open_audio_files");
+  if (button.matches("[data-typography-toggle]")) {
+    const open = typographyPanel.hidden;
+    typographyPanel.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+  } else if (button.matches("[data-add-files]")) command("open_audio_files");
   else if (button.matches("[data-clear-playlist]")) command("clear_playlist");
   else if (button.matches("[data-remove-track]")) {
     const row = button.closest(".track-row");
@@ -147,6 +183,40 @@ themeChoice.addEventListener("change", () => {
 
 accentChoice.addEventListener("change", () => {
   command("set_accent", { accent: accentChoice.value });
+});
+
+playlistSearch.addEventListener("input", () => {
+  if (state) render(state, false);
+});
+
+playlistSearch.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    const firstMatch = searchMatches(state?.playlist ?? [])[0];
+    if (firstMatch) command("play_track", { index: firstMatch.index });
+  }
+});
+
+fontChoice.addEventListener("change", () => {
+  command("set_font_family", { fontFamily: fontChoice.value });
+});
+
+fontSizeChoice.addEventListener("change", () => {
+  command("set_font_size", { fontSize: Number(fontSizeChoice.value) });
+});
+
+document.addEventListener("click", (event) => {
+  if (event.target instanceof Element && !event.target.closest("[data-typography-panel], [data-typography-toggle]")) {
+    typographyPanel.hidden = true;
+    typographyToggle.setAttribute("aria-expanded", "false");
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !typographyPanel.hidden) {
+    typographyPanel.hidden = true;
+    typographyToggle.setAttribute("aria-expanded", "false");
+    typographyToggle.focus();
+  }
 });
 
 async function initialize() {

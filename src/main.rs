@@ -15,6 +15,12 @@ use tauri::{Manager, State};
 
 const SUPPORTED_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "ogg", "m4a", "mp4"];
 const DEFAULT_ACCENT: &str = "#bf5420";
+const DEFAULT_FONT_FAMILY: &str = "Segoe UI";
+const DEFAULT_FONT_SIZE: u8 = 13;
+const FONT_FAMILIES: &[&str] = &[
+    "Segoe UI", "Arial", "Verdana", "Tahoma", "Georgia", "Consolas", "DM Sans", "Inter",
+];
+const FONT_SIZES: &[u8] = &[11, 12, 13, 14, 15, 16, 18];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +30,8 @@ struct SavedState {
     accent_light: String,
     accent_dark: String,
     dark_theme: bool,
+    font_family: String,
+    font_size: u8,
 }
 
 impl SavedState {
@@ -34,6 +42,8 @@ impl SavedState {
             accent_light: DEFAULT_ACCENT.to_owned(),
             accent_dark: DEFAULT_ACCENT.to_owned(),
             dark_theme: true,
+            font_family: DEFAULT_FONT_FAMILY.to_owned(),
+            font_size: DEFAULT_FONT_SIZE,
         }
     }
 }
@@ -58,6 +68,8 @@ struct PlaybackSnapshot {
     volume: f32,
     accent: String,
     dark_theme: bool,
+    font_family: String,
+    font_size: u8,
     status: String,
 }
 
@@ -75,6 +87,8 @@ struct PlayerState {
     accent_light: String,
     accent_dark: String,
     dark_theme: bool,
+    font_family: String,
+    font_size: u8,
     playing: bool,
     position: Duration,
     duration: Option<Duration>,
@@ -114,6 +128,8 @@ impl PlayerState {
                 DEFAULT_ACCENT.to_owned()
             },
             dark_theme: saved.dark_theme,
+            font_family: saved.font_family,
+            font_size: saved.font_size,
             playing: false,
             position: Duration::ZERO,
             duration: None,
@@ -165,6 +181,8 @@ impl PlayerState {
             volume: self.volume,
             accent: self.active_accent().to_owned(),
             dark_theme: self.dark_theme,
+            font_family: self.font_family.clone(),
+            font_size: self.font_size,
             status: self.status.clone(),
         }
     }
@@ -246,6 +264,8 @@ impl PlayerState {
             accent_light: self.accent_light.clone(),
             accent_dark: self.accent_dark.clone(),
             dark_theme: self.dark_theme,
+            font_family: self.font_family.clone(),
+            font_size: self.font_size,
         }
     }
 }
@@ -433,6 +453,31 @@ fn set_theme(state: State<'_, AppState>, dark_theme: bool) -> Result<PlaybackSna
     Ok(inner.snapshot())
 }
 
+#[tauri::command]
+fn set_font_family(
+    state: State<'_, AppState>,
+    font_family: String,
+) -> Result<PlaybackSnapshot, String> {
+    if !FONT_FAMILIES.contains(&font_family.as_str()) {
+        return Err("Unsupported font family".into());
+    }
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    inner.font_family = font_family;
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+#[tauri::command]
+fn set_font_size(state: State<'_, AppState>, font_size: u8) -> Result<PlaybackSnapshot, String> {
+    if !FONT_SIZES.contains(&font_size) {
+        return Err("Unsupported font size".into());
+    }
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    inner.font_size = font_size;
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
 fn load_saved() -> SavedState {
     let Some(path) = state_path() else {
         return SavedState::defaults();
@@ -467,6 +512,18 @@ fn load_saved() -> SavedState {
         .or_else(|| value.get("dark_theme"))
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(true);
+    let font_family = value
+        .get("fontFamily")
+        .and_then(serde_json::Value::as_str)
+        .filter(|family| FONT_FAMILIES.contains(family))
+        .unwrap_or(DEFAULT_FONT_FAMILY)
+        .to_owned();
+    let font_size = value
+        .get("fontSize")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|size| u8::try_from(size).ok())
+        .filter(|size| FONT_SIZES.contains(size))
+        .unwrap_or(DEFAULT_FONT_SIZE);
 
     SavedState {
         playlist,
@@ -474,6 +531,8 @@ fn load_saved() -> SavedState {
         accent_light,
         accent_dark,
         dark_theme,
+        font_family,
+        font_size,
     }
 }
 
@@ -565,7 +624,9 @@ fn main() {
             remove_track,
             clear_playlist,
             set_accent,
-            set_theme
+            set_theme,
+            set_font_family,
+            set_font_size
         ])
         .run(tauri::generate_context!())
         .expect("error while running Audio Player");
