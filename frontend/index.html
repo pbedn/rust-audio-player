@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Audio Player</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="audio-player-directions" class="viz-carousel" aria-label="Audio player">
+      <section class="player-stage" data-variant="Library" aria-label="Library player">
+        <div class="window" data-player data-playing="false">
+          <header class="topbar">
+            <div class="brand">
+              <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span>Audio Player</span>
+            </div>
+            <div class="appearance-controls">
+              <label>Theme
+                <select id="theme-choice" aria-label="Theme">
+                  <option value="dark">Dark</option>
+                  <option value="light">Light</option>
+                </select>
+              </label>
+              <label>Accent <input id="accent-choice" type="color" value="#bf5420" aria-label="Accent color" /></label>
+              <span class="topbar-note">LOCAL LIBRARY</span>
+            </div>
+          </header>
+
+          <div class="library-layout">
+            <aside class="rail" aria-label="Library navigation">
+              <p class="rail-label eyebrow">COLLECTION</p>
+              <button class="rail-item current" type="button">
+                <span class="rail-glyph" aria-hidden="true">▦</span>Library
+              </button>
+              <div class="rail-divider" aria-hidden="true"></div>
+              <p class="rail-label eyebrow">PLAYLISTS</p>
+              <div class="rail-playlist">
+                Saved playlist
+                <span class="rail-count" data-playlist-count>0 tracks</span>
+              </div>
+              <p class="rail-saved">Saved on this device</p>
+            </aside>
+
+            <main class="library-main">
+              <div class="page-heading">
+                <div>
+                  <p class="eyebrow">PLAYLIST</p>
+                  <h2>Saved playlist</h2>
+                  <div class="subtle"><span data-playlist-count>0 tracks</span> · saved on this device</div>
+                </div>
+                <button class="add-button" type="button" data-add-files><span class="plus" aria-hidden="true">+</span>Add tracks</button>
+              </div>
+
+              <div class="track-head" aria-hidden="true">
+                <span>#</span><span>TITLE</span>
+                <span class="track-head-actions"><span>DURATION</span><button class="clear-button" type="button" data-clear-playlist>Clear playlist</button></span>
+              </div>
+              <ol class="track-list" data-track-list aria-label="Saved playlist"></ol>
+              <p class="empty-state" data-empty>Your library is empty. Add audio files to start a playlist.</p>
+              <p class="hint">Drop audio files here to add them to this playlist.</p>
+              <p class="playlist-status" data-playlist-status aria-live="polite">Choose a track to start playing</p>
+            </main>
+          </div>
+
+          <footer class="transport">
+            <div class="now">
+              <div class="mini-art" aria-hidden="true">♫</div>
+              <div class="now-copy">
+                <strong data-current-title>Nothing playing</strong>
+                <span data-current-artist>Choose a track</span>
+              </div>
+            </div>
+            <div class="playback">
+              <div class="playback-buttons">
+                <button class="icon-button" type="button" data-action="previous" aria-label="Previous track">‹</button>
+                <button class="play-button" type="button" data-action="toggle"><span data-play-label>Play</span></button>
+                <button class="icon-button" type="button" data-action="next" aria-label="Next track">›</button>
+              </div>
+              <div class="seek">
+                <span data-elapsed>00:00</span>
+                <input type="range" min="0" max="1" value="0" data-seek aria-label="Seek through current track" disabled />
+                <span data-duration>--:--</span>
+              </div>
+            </div>
+            <label class="volume"><span>Volume</span><input type="range" min="0" max="100" value="80" data-volume aria-label="Volume" /></label>
+          </footer>
+        </div>
+      </section>
+    </div>
+    <script src="./app.js"></script>
+  </body>
+</html>
+

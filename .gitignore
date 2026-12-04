@@ -1,0 +1,18 @@
+# Rust build output
+/target/
+
+# Tauri-generated schemas
+/gen/schemas/
+
+# Frontend package/build output (if a JS toolchain is added later)
+/node_modules/
+/dist/
+
+# IDE and operating system files
+/.idea/
+/.vscode/
+*.swp
+*.swo
+Thumbs.db
+Desktop.ini
+.DS_Store
