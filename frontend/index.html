@@ -102,9 +102,16 @@
             </div>
             <div class="playback">
               <div class="playback-buttons">
+                <button class="mode-button" type="button" data-action="shuffle" aria-label="Shuffle off" aria-pressed="false" title="Shuffle">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3.5c4.5 0 7.5 10 12 10H21"/><path d="M17 13l4 4-4 4"/><path d="M3 17h3.5c1.8 0 3.2-1.6 4.5-3.5M14.2 9.5C15.3 8 16.4 7 18.5 7H21"/><path d="M17 3l4 4-4 4"/></svg>
+                </button>
                 <button class="icon-button" type="button" data-action="previous" aria-label="Previous track">‹</button>
                 <button class="play-button" type="button" data-action="toggle"><span data-play-label>Play</span></button>
                 <button class="icon-button" type="button" data-action="next" aria-label="Next track">›</button>
+                <button class="mode-button" type="button" data-action="repeat" data-repeat-mode="off" aria-label="Repeat off" aria-pressed="false" title="Repeat off">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4"/><path d="M3 11V8a2 2 0 0 1 2-2h16"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v3a2 2 0 0 1-2 2H3"/></svg>
+                  <span class="repeat-one-indicator" data-repeat-one hidden>1</span>
+                </button>
               </div>
               <div class="seek">
                 <span data-elapsed>00:00</span>

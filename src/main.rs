@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::BufReader,
     path::{Path, PathBuf},
@@ -9,6 +10,7 @@ use std::{
 };
 
 use directories::ProjectDirs;
+use rand::RngExt;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use serde::Serialize;
 use tauri::{Manager, State};
@@ -22,6 +24,14 @@ const FONT_FAMILIES: &[&str] = &[
 ];
 const FONT_SIZES: &[u8] = &[11, 12, 13, 14, 15, 16, 18];
 
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum RepeatMode {
+    Off,
+    All,
+    One,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedState {
@@ -32,6 +42,8 @@ struct SavedState {
     dark_theme: bool,
     font_family: String,
     font_size: u8,
+    shuffle: bool,
+    repeat_mode: RepeatMode,
 }
 
 impl SavedState {
@@ -44,6 +56,8 @@ impl SavedState {
             dark_theme: true,
             font_family: DEFAULT_FONT_FAMILY.to_owned(),
             font_size: DEFAULT_FONT_SIZE,
+            shuffle: false,
+            repeat_mode: RepeatMode::Off,
         }
     }
 }
@@ -70,6 +84,8 @@ struct PlaybackSnapshot {
     dark_theme: bool,
     font_family: String,
     font_size: u8,
+    shuffle: bool,
+    repeat_mode: RepeatMode,
     status: String,
 }
 
@@ -89,6 +105,9 @@ struct PlayerState {
     dark_theme: bool,
     font_family: String,
     font_size: u8,
+    shuffle: bool,
+    repeat_mode: RepeatMode,
+    shuffle_played: HashSet<PathBuf>,
     playing: bool,
     position: Duration,
     duration: Option<Duration>,
@@ -130,6 +149,9 @@ impl PlayerState {
             dark_theme: saved.dark_theme,
             font_family: saved.font_family,
             font_size: saved.font_size,
+            shuffle: saved.shuffle,
+            repeat_mode: saved.repeat_mode,
+            shuffle_played: HashSet::new(),
             playing: false,
             position: Duration::ZERO,
             duration: None,
@@ -157,10 +179,16 @@ impl PlayerState {
             false
         };
         if ended {
-            let next = self
-                .current
-                .map_or(0, |index| (index + 1) % self.playlist.len());
-            self.play_track(next);
+            if self.repeat_mode == RepeatMode::One {
+                if let Some(current) = self.current {
+                    self.play_track(current);
+                }
+            } else if let Some(next) = self.next_index(true) {
+                self.play_track(next);
+            } else {
+                self.playing = false;
+                self.status = "Finished playlist".into();
+            }
         }
 
         PlaybackSnapshot {
@@ -183,7 +211,57 @@ impl PlayerState {
             dark_theme: self.dark_theme,
             font_family: self.font_family.clone(),
             font_size: self.font_size,
+            shuffle: self.shuffle,
+            repeat_mode: self.repeat_mode,
             status: self.status.clone(),
+        }
+    }
+
+    fn next_index(&mut self, automatic: bool) -> Option<usize> {
+        let playlist_len = self.playlist.len();
+        if playlist_len == 0 {
+            return None;
+        }
+        if automatic && self.repeat_mode == RepeatMode::One {
+            return self.current;
+        }
+
+        if self.shuffle {
+            let mut candidates: Vec<_> = self
+                .playlist
+                .iter()
+                .enumerate()
+                .filter(|(_, track)| !self.shuffle_played.contains(&track.path))
+                .map(|(index, _)| index)
+                .collect();
+            if candidates.is_empty() {
+                if automatic && self.repeat_mode != RepeatMode::All {
+                    return None;
+                }
+                self.shuffle_played.clear();
+                if let Some(current) = self.current.and_then(|index| self.playlist.get(index)) {
+                    self.shuffle_played.insert(current.path.clone());
+                }
+                candidates = self
+                    .playlist
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, track)| !self.shuffle_played.contains(&track.path))
+                    .map(|(index, _)| index)
+                    .collect();
+            }
+            if candidates.is_empty() {
+                return self.current;
+            }
+            let selected = rand::rng().random_range(0..candidates.len());
+            return Some(candidates[selected]);
+        }
+
+        match self.current {
+            Some(index) if index + 1 < playlist_len => Some(index + 1),
+            Some(_) if !automatic || self.repeat_mode == RepeatMode::All => Some(0),
+            Some(_) => None,
+            None => Some(0),
         }
     }
 
@@ -199,6 +277,9 @@ impl PlayerState {
         let Some(path) = self.playlist.get(index).map(|track| track.path.clone()) else {
             return;
         };
+        if self.shuffle {
+            self.shuffle_played.insert(path.clone());
+        }
         let Some(player) = self.player.as_ref() else {
             self.status = "Audio output is unavailable".into();
             return;
@@ -266,6 +347,8 @@ impl PlayerState {
             dark_theme: self.dark_theme,
             font_family: self.font_family.clone(),
             font_size: self.font_size,
+            shuffle: self.shuffle,
+            repeat_mode: self.repeat_mode,
         }
     }
 }
@@ -315,7 +398,8 @@ fn toggle_playback(state: State<'_, AppState>) -> Result<PlaybackSnapshot, Strin
     let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
     if inner.current.is_none() {
         if !inner.playlist.is_empty() {
-            inner.play_track(0);
+            let first = inner.next_index(false).unwrap_or(0);
+            inner.play_track(first);
         }
     } else if let Some(player) = &inner.player {
         if player.is_paused() {
@@ -338,10 +422,7 @@ fn toggle_playback(state: State<'_, AppState>) -> Result<PlaybackSnapshot, Strin
 #[tauri::command]
 fn next_track(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
     let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
-    if !inner.playlist.is_empty() {
-        let next = inner
-            .current
-            .map_or(0, |index| (index + 1) % inner.playlist.len());
+    if let Some(next) = inner.next_index(false) {
         inner.play_track(next);
     }
     Ok(inner.snapshot())
@@ -395,7 +476,9 @@ fn set_volume(state: State<'_, AppState>, volume: f32) -> Result<PlaybackSnapsho
 fn remove_track(state: State<'_, AppState>, index: usize) -> Result<PlaybackSnapshot, String> {
     let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
     if index < inner.playlist.len() {
+        let removed_path = inner.playlist[index].path.clone();
         inner.playlist.remove(index);
+        inner.shuffle_played.remove(&removed_path);
         match inner.current {
             Some(current) if current == index => {
                 if let Some(player) = &inner.player {
@@ -422,11 +505,42 @@ fn clear_playlist(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String
         player.clear();
     }
     inner.playlist.clear();
+    inner.shuffle_played.clear();
     inner.current = None;
     inner.duration = None;
     inner.position = Duration::ZERO;
     inner.playing = false;
     inner.status = "Playlist cleared".into();
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+#[tauri::command]
+fn toggle_shuffle(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    inner.shuffle = !inner.shuffle;
+    inner.shuffle_played.clear();
+    if inner.shuffle {
+        let current_path = inner
+            .current
+            .and_then(|index| inner.playlist.get(index))
+            .map(|track| track.path.clone());
+        if let Some(path) = current_path {
+            inner.shuffle_played.insert(path);
+        }
+    }
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+#[tauri::command]
+fn cycle_repeat_mode(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    inner.repeat_mode = match inner.repeat_mode {
+        RepeatMode::Off => RepeatMode::All,
+        RepeatMode::All => RepeatMode::One,
+        RepeatMode::One => RepeatMode::Off,
+    };
     persist(&inner)?;
     Ok(inner.snapshot())
 }
@@ -524,6 +638,15 @@ fn load_saved() -> SavedState {
         .and_then(|size| u8::try_from(size).ok())
         .filter(|size| FONT_SIZES.contains(size))
         .unwrap_or(DEFAULT_FONT_SIZE);
+    let shuffle = value
+        .get("shuffle")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let repeat_mode = match value.get("repeatMode").and_then(serde_json::Value::as_str) {
+        Some("all") => RepeatMode::All,
+        Some("one") => RepeatMode::One,
+        _ => RepeatMode::Off,
+    };
 
     SavedState {
         playlist,
@@ -533,6 +656,8 @@ fn load_saved() -> SavedState {
         dark_theme,
         font_family,
         font_size,
+        shuffle,
+        repeat_mode,
     }
 }
 
@@ -626,7 +751,9 @@ fn main() {
             set_accent,
             set_theme,
             set_font_family,
-            set_font_size
+            set_font_size,
+            toggle_shuffle,
+            cycle_repeat_mode
         ])
         .run(tauri::generate_context!())
         .expect("error while running Audio Player");

@@ -10,6 +10,8 @@ Download `audio-player.exe` from the project's GitHub Releases and open it. It d
 
 The playlist, theme, accent colors, font, and text size are saved on this device. The font menu includes bundled DM Sans and Inter, plus six system fonts.
 
+Use the shuffle button to randomize playback. The repeat button cycles through repeat off, repeat all, and repeat one. Both settings are remembered.
+
 ## Requirements
 
 - Windows 10 or 11.

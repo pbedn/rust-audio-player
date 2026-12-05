@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 directories = "6"
+rand = "0.10"
 rfd = "0.18"
 rodio = "0.22"
 serde = { version = "1", features = ["derive"] }

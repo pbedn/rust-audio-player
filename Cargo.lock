@@ -121,6 +121,7 @@ name = "audio-player"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "rand",
  "rfd",
  "rodio",
  "serde",

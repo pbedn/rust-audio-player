@@ -2,6 +2,9 @@ const { invoke } = window.__TAURI__.core;
 const root = document.getElementById("audio-player-directions");
 const playerElement = root.querySelector("[data-player]");
 const trackList = root.querySelector("[data-track-list]");
+const shuffleButton = root.querySelector('[data-action="shuffle"]');
+const repeatButton = root.querySelector('[data-action="repeat"]');
+const repeatOneIndicator = root.querySelector("[data-repeat-one]");
 const emptyState = root.querySelector("[data-empty]");
 const noSearchResults = root.querySelector("[data-no-search-results]");
 const playlistSearch = root.querySelector("[data-playlist-search]");
@@ -106,6 +109,17 @@ function render(snapshot, updateAppearance = true) {
   root.querySelector("[data-clear-playlist]").disabled = snapshot.playlist.length === 0;
   statusText.textContent = snapshot.status;
   playerElement.dataset.playing = String(snapshot.playing);
+  shuffleButton.classList.toggle("is-active", snapshot.shuffle);
+  shuffleButton.setAttribute("aria-pressed", String(snapshot.shuffle));
+  shuffleButton.setAttribute("aria-label", snapshot.shuffle ? "Shuffle on" : "Shuffle off");
+  shuffleButton.title = snapshot.shuffle ? "Shuffle on" : "Shuffle off";
+  const repeatLabels = { off: "Repeat off", all: "Repeat all", one: "Repeat one" };
+  repeatButton.dataset.repeatMode = snapshot.repeatMode;
+  repeatButton.classList.toggle("is-active", snapshot.repeatMode !== "off");
+  repeatButton.setAttribute("aria-pressed", String(snapshot.repeatMode !== "off"));
+  repeatButton.setAttribute("aria-label", repeatLabels[snapshot.repeatMode] ?? repeatLabels.off);
+  repeatButton.title = repeatLabels[snapshot.repeatMode] ?? repeatLabels.off;
+  repeatOneIndicator.hidden = snapshot.repeatMode !== "one";
   if (updateAppearance) applyAppearance(snapshot);
 
   const signature = JSON.stringify([
@@ -156,7 +170,9 @@ document.addEventListener("click", (event) => {
     const open = typographyPanel.hidden;
     typographyPanel.hidden = !open;
     button.setAttribute("aria-expanded", String(open));
-  } else if (button.matches("[data-add-files]")) command("open_audio_files");
+  } else if (button.matches('[data-action="shuffle"]')) command("toggle_shuffle");
+  else if (button.matches('[data-action="repeat"]')) command("cycle_repeat_mode");
+  else if (button.matches("[data-add-files]")) command("open_audio_files");
   else if (button.matches("[data-clear-playlist]")) command("clear_playlist");
   else if (button.matches("[data-remove-track]")) {
     const row = button.closest(".track-row");
