@@ -9,7 +9,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use directories::ProjectDirs;
+use directories::BaseDirs;
 use rand::RngExt;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ const FONT_FAMILIES: &[&str] = &[
 ];
 const FONT_SIZES: &[u8] = &[11, 12, 13, 14, 15, 16, 18];
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum RepeatMode {
     Off,
@@ -32,12 +32,11 @@ enum RepeatMode {
     One,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 struct SavedState {
     playlist: Vec<PathBuf>,
     playlists: Vec<SavedPlaylist>,
     active_playlist_id: String,
+    last_played_track: Option<PathBuf>,
     volume: f32,
     accent_light: String,
     accent_dark: String,
@@ -46,6 +45,43 @@ struct SavedState {
     font_size: u8,
     shuffle: bool,
     repeat_mode: RepeatMode,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+struct SettingsFile {
+    volume: f32,
+    accent_light: String,
+    accent_dark: String,
+    dark_theme: bool,
+    font_family: String,
+    font_size: u8,
+    shuffle: bool,
+    repeat_mode: RepeatMode,
+}
+
+impl Default for SettingsFile {
+    fn default() -> Self {
+        Self {
+            volume: 0.8,
+            accent_light: DEFAULT_ACCENT.to_owned(),
+            accent_dark: DEFAULT_ACCENT.to_owned(),
+            dark_theme: true,
+            font_family: DEFAULT_FONT_FAMILY.to_owned(),
+            font_size: DEFAULT_FONT_SIZE,
+            shuffle: false,
+            repeat_mode: RepeatMode::Off,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct PlaylistFile {
+    playlist: Vec<PathBuf>,
+    playlists: Vec<SavedPlaylist>,
+    active_playlist_id: String,
+    last_played_track: Option<PathBuf>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -66,6 +102,7 @@ impl SavedState {
                 tracks: Vec::new(),
             }],
             active_playlist_id: "default".into(),
+            last_played_track: None,
             volume: 0.8,
             accent_light: DEFAULT_ACCENT.to_owned(),
             accent_dark: DEFAULT_ACCENT.to_owned(),
@@ -126,6 +163,7 @@ struct PlayerState {
     playlists: Vec<SavedPlaylist>,
     active_playlist_id: String,
     current: Option<PathBuf>,
+    last_played_track: Option<PathBuf>,
     _sink: Option<MixerDeviceSink>,
     player: Option<Player>,
     volume: f32,
@@ -174,11 +212,25 @@ impl PlayerState {
                 path,
             })
             .collect();
+        let last_played_track = saved.last_played_track.filter(|path| path.exists());
+        let current = if playlist.is_empty() {
+            None
+        } else {
+            last_played_track.clone()
+        };
+        let duration = current.as_ref().and_then(|current| {
+            playlist
+                .iter()
+                .find(|track| &track.path == current)
+                .and_then(|track| track.duration)
+                .or_else(|| read_duration(current))
+        });
         let mut state = Self {
             playlist,
             playlists: saved.playlists,
             active_playlist_id,
-            current: None,
+            current,
+            last_played_track,
             _sink: None,
             player: None,
             volume: saved.volume.clamp(0.0, 1.0),
@@ -200,7 +252,7 @@ impl PlayerState {
             shuffle_played: HashSet::new(),
             playing: false,
             position: Duration::ZERO,
-            duration: None,
+            duration,
             status: String::new(),
         };
 
@@ -222,6 +274,7 @@ impl PlayerState {
             false
         };
         if ended {
+            let previous_track = self.last_played_track.clone();
             if self.repeat_mode == RepeatMode::One {
                 if let Some(current) = self.current.clone() {
                     self.play_path(current);
@@ -231,6 +284,9 @@ impl PlayerState {
             } else {
                 self.playing = false;
                 self.status = "Finished playlist".into();
+            }
+            if self.last_played_track != previous_track {
+                let _ = persist(self);
             }
         }
 
@@ -362,6 +418,11 @@ impl PlayerState {
     }
 
     fn play_path(&mut self, path: PathBuf) {
+        self.current = Some(path.clone());
+        self.last_played_track = Some(path.clone());
+        self.duration = None;
+        self.position = Duration::ZERO;
+        self.playing = false;
         if self.shuffle {
             self.shuffle_played.insert(path.clone());
         }
@@ -436,6 +497,7 @@ impl PlayerState {
             playlist,
             playlists,
             active_playlist_id: self.active_playlist_id.clone(),
+            last_played_track: self.last_played_track.clone(),
             volume: self.volume,
             accent_light: self.accent_light.clone(),
             accent_dark: self.accent_dark.clone(),
@@ -674,6 +736,7 @@ fn add_dropped_files(
 fn play_track(state: State<'_, AppState>, index: usize) -> Result<PlaybackSnapshot, String> {
     let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
     inner.play_track(index);
+    persist(&inner)?;
     Ok(inner.snapshot())
 }
 
@@ -700,6 +763,7 @@ fn toggle_playback(state: State<'_, AppState>) -> Result<PlaybackSnapshot, Strin
             inner.status = "Paused".into();
         }
     }
+    persist(&inner)?;
     Ok(inner.snapshot())
 }
 
@@ -709,6 +773,7 @@ fn next_track(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
     if let Some(next) = inner.next_index(false) {
         inner.play_track(next);
     }
+    persist(&inner)?;
     Ok(inner.snapshot())
 }
 
@@ -731,6 +796,7 @@ fn previous_track(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String
         });
         inner.play_track(previous);
     }
+    persist(&inner)?;
     Ok(inner.snapshot())
 }
 
@@ -858,117 +924,89 @@ fn set_font_size(state: State<'_, AppState>, font_size: u8) -> Result<PlaybackSn
 }
 
 fn load_saved() -> SavedState {
-    let Some(path) = state_path() else {
+    let Some(directory) = app_data_dir() else {
         return SavedState::defaults();
     };
-    let Some(value) = fs::read(path)
-        .ok()
-        .and_then(|contents| serde_json::from_slice::<serde_json::Value>(&contents).ok())
-    else {
-        return SavedState::defaults();
-    };
+    let settings_path = directory.join("settings.toml");
+    let playlists_path = directory.join("playlists.json");
+    let mut saved = SavedState::defaults();
 
-    let playlist = value
-        .get("playlist")
-        .cloned()
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
-    let playlists = value
-        .get("playlists")
-        .cloned()
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default();
-    let active_playlist_id = value
-        .get("activePlaylistId")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("default")
-        .to_owned();
-    let volume = value
-        .get("volume")
-        .and_then(serde_json::Value::as_f64)
-        .map(|volume| volume as f32)
-        .unwrap_or(0.8)
-        .clamp(0.0, 1.0);
-    let legacy_accent = read_accent(value.get("accent"));
-    let accent_light = read_accent(value.get("accentLight"))
-        .or_else(|| legacy_accent.clone())
-        .unwrap_or_else(|| DEFAULT_ACCENT.to_owned());
-    let accent_dark = read_accent(value.get("accentDark"))
-        .or(legacy_accent)
-        .unwrap_or_else(|| DEFAULT_ACCENT.to_owned());
-    let dark_theme = value
-        .get("darkTheme")
-        .or_else(|| value.get("dark_theme"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true);
-    let font_family = value
-        .get("fontFamily")
-        .and_then(serde_json::Value::as_str)
-        .filter(|family| FONT_FAMILIES.contains(family))
-        .unwrap_or(DEFAULT_FONT_FAMILY)
-        .to_owned();
-    let font_size = value
-        .get("fontSize")
-        .and_then(serde_json::Value::as_u64)
-        .and_then(|size| u8::try_from(size).ok())
-        .filter(|size| FONT_SIZES.contains(size))
-        .unwrap_or(DEFAULT_FONT_SIZE);
-    let shuffle = value
-        .get("shuffle")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    let repeat_mode = match value.get("repeatMode").and_then(serde_json::Value::as_str) {
-        Some("all") => RepeatMode::All,
-        Some("one") => RepeatMode::One,
-        _ => RepeatMode::Off,
-    };
-
-    SavedState {
-        playlist,
-        playlists,
-        active_playlist_id,
-        volume,
-        accent_light,
-        accent_dark,
-        dark_theme,
-        font_family,
-        font_size,
-        shuffle,
-        repeat_mode,
-    }
-}
-
-fn read_accent(value: Option<&serde_json::Value>) -> Option<String> {
-    match value? {
-        serde_json::Value::String(accent) if valid_hex_color(accent) => Some(accent.clone()),
-        serde_json::Value::Array(channels) if channels.len() >= 3 => {
-            let rgb: Vec<u8> = channels
-                .iter()
-                .take(3)
-                .filter_map(|channel| channel.as_u64().and_then(|value| u8::try_from(value).ok()))
-                .collect();
-            (rgb.len() == 3).then(|| format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]))
+    if let Ok(contents) = fs::read_to_string(&settings_path) {
+        if let Ok(settings) = toml::from_str::<SettingsFile>(&contents) {
+            saved.volume = settings.volume;
+            saved.accent_light = settings.accent_light;
+            saved.accent_dark = settings.accent_dark;
+            saved.dark_theme = settings.dark_theme;
+            saved.font_family = settings.font_family;
+            saved.font_size = settings.font_size;
+            saved.shuffle = settings.shuffle;
+            saved.repeat_mode = settings.repeat_mode;
         }
-        _ => None,
     }
+    if let Ok(contents) = fs::read(&playlists_path) {
+        if let Ok(playlists) = serde_json::from_slice::<PlaylistFile>(&contents) {
+            saved.playlist = playlists.playlist;
+            saved.playlists = playlists.playlists;
+            saved.active_playlist_id = playlists.active_playlist_id;
+            saved.last_played_track = playlists.last_played_track;
+        }
+    }
+
+    saved.volume = if saved.volume.is_finite() {
+        saved.volume.clamp(0.0, 1.0)
+    } else {
+        0.8
+    };
+    if !valid_hex_color(&saved.accent_light) {
+        saved.accent_light = DEFAULT_ACCENT.to_owned();
+    }
+    if !valid_hex_color(&saved.accent_dark) {
+        saved.accent_dark = DEFAULT_ACCENT.to_owned();
+    }
+    if !FONT_FAMILIES.contains(&saved.font_family.as_str()) {
+        saved.font_family = DEFAULT_FONT_FAMILY.to_owned();
+    }
+    if !FONT_SIZES.contains(&saved.font_size) {
+        saved.font_size = DEFAULT_FONT_SIZE;
+    }
+
+    saved
 }
 
 fn persist(state: &PlayerState) -> Result<(), String> {
-    let Some(path) = state_path() else {
-        return Err("Could not find the application data directory".into());
-    };
-    let directory = path
-        .parent()
-        .ok_or_else(|| "Invalid application data path".to_owned())?;
-    fs::create_dir_all(directory).map_err(|error| error.to_string())?;
-    let bytes =
-        serde_json::to_vec_pretty(&state.saved_state()).map_err(|error| error.to_string())?;
-    fs::write(path, bytes).map_err(|error| error.to_string())
+    persist_saved_state(&state.saved_state())
 }
 
-fn state_path() -> Option<PathBuf> {
-    ProjectDirs::from("com", "Mica", "Media Player")
-        .map(|dirs| dirs.data_dir().join("playlist.json"))
+fn persist_saved_state(state: &SavedState) -> Result<(), String> {
+    let Some(directory) = app_data_dir() else {
+        return Err("Could not find the application data directory".into());
+    };
+    fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let settings = SettingsFile {
+        volume: state.volume,
+        accent_light: state.accent_light.clone(),
+        accent_dark: state.accent_dark.clone(),
+        dark_theme: state.dark_theme,
+        font_family: state.font_family.clone(),
+        font_size: state.font_size,
+        shuffle: state.shuffle,
+        repeat_mode: state.repeat_mode,
+    };
+    let playlists = PlaylistFile {
+        playlist: state.playlist.clone(),
+        playlists: state.playlists.clone(),
+        active_playlist_id: state.active_playlist_id.clone(),
+        last_played_track: state.last_played_track.clone(),
+    };
+    let settings_text = toml::to_string_pretty(&settings).map_err(|error| error.to_string())?;
+    let playlist_bytes =
+        serde_json::to_vec_pretty(&playlists).map_err(|error| error.to_string())?;
+    fs::write(directory.join("settings.toml"), settings_text).map_err(|error| error.to_string())?;
+    fs::write(directory.join("playlists.json"), playlist_bytes).map_err(|error| error.to_string())
+}
+
+fn app_data_dir() -> Option<PathBuf> {
+    BaseDirs::new().map(|dirs| dirs.data_dir().join("Rust Audio Player"))
 }
 
 fn read_duration(path: &Path) -> Option<Duration> {

@@ -5,8 +5,9 @@ A small, minimalistic, customizable Windows music player built with Tauri and Ru
 - Pick accent colors for light and dark themes; choose a font and text size.
 - Play MP3, WAV, FLAC, Ogg Vorbis, and AAC in M4A/MP4 files. Add files or scan folders.
 - Search and save named playlists; use shuffle and repeat controls.
+- Remembers the last selected track and restores it paused on startup.
 - Works offline after WebView2 is installed. No accounts, ads, network requests, or telemetry.
-- Settings and playlists are saved in `%APPDATA%\Mica\Media Player\data\playlist.json`.
+- Fonts, colors, and other settings are in `%APPDATA%\Rust Audio Player\settings.toml`; playlists are kept separately in `playlists.json` in the same folder.
 
 ![Audio Player library screen](docs/screen.png)
 
