@@ -12,6 +12,8 @@ The playlist, theme, accent colors, font, and text size are saved on this device
 
 Use the shuffle button to randomize playback. The repeat button cycles through repeat off, repeat all, and repeat one. Both settings are remembered.
 
+Choose **Add tracks** to import audio files or scan a folder. Create an empty playlist with the **+** beside Playlists, or choose **Save playlist** to save the current tracks under a name. Select a playlist in the sidebar to switch to it; playlists are saved automatically on this device.
+
 ## Requirements
 
 - Windows 10 or 11.

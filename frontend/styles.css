@@ -369,3 +369,48 @@ body {
 #audio-player-directions .mode-button.is-active { color: var(--accent); background: var(--accent-soft); }
 #audio-player-directions .repeat-one-indicator { position: absolute; right: 1px; bottom: 1px; width: 12px; height: 12px; display: grid; place-items: center; color: var(--app-surface); border-radius: 50%; background: var(--accent); font-size: 8px; font-weight: 700; line-height: 1; }
 #audio-player-directions .repeat-one-indicator[hidden] { display: none; }
+#audio-player-directions .page-heading-actions { flex-wrap: wrap; justify-content: flex-end; }
+#audio-player-directions .secondary-button { min-height: 34px; padding: 0 10px; color: var(--app-text); border: 1px solid var(--app-border); border-radius: 7px; background: var(--app-raised); font-size: calc(11px * var(--player-font-scale, 1)); cursor: pointer; }
+#audio-player-directions .track-head { grid-template-columns: 32px minmax(0, 1fr) 48px; column-gap: 0; padding-right: 40px; }
+#audio-player-directions .track-head,
+#audio-player-directions .track-button { column-gap: 12px; }
+#audio-player-directions .track-duration-heading { justify-self: end; }
+#audio-player-directions .rail-playlists-heading { display: flex; align-items: center; justify-content: space-between; padding-right: 7px; }
+#audio-player-directions .rail-playlists-heading .rail-label { padding-bottom: 0; }
+#audio-player-directions .rail-add { width: 25px; height: 25px; color: var(--app-muted); border: 0; border-radius: 6px; background: var(--app-raised); font-size: 18px; line-height: 1; cursor: pointer; }
+#audio-player-directions .rail-playlists { min-height: 0; margin-top: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+#audio-player-directions .rail-playlist-item { display: flex; align-items: stretch; gap: 2px; }
+#audio-player-directions .rail-playlist { min-width: 0; flex: 1; margin: 0; padding: 8px 10px; color: var(--app-text); border: 0; border-radius: 7px; background: transparent; text-align: left; cursor: pointer; }
+#audio-player-directions .rail-playlist[aria-current="true"] { color: var(--accent); background: var(--accent-soft); }
+#audio-player-directions .rail-playlist-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#audio-player-directions .rail-playlist-delete { width: 27px; flex: 0 0 auto; color: var(--app-muted); border: 0; border-radius: 6px; background: transparent; font-size: 17px; cursor: pointer; }
+#audio-player-directions .rail-playlist-delete:hover { color: var(--app-text); background: var(--app-raised); }
+#audio-player-directions .quiet-button { width: 30px; height: 30px; padding: 6px; color: var(--app-muted); border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+#audio-player-directions .quiet-button:hover:not(:disabled) { color: var(--app-text); background: var(--app-raised); }
+#audio-player-directions .quiet-button:disabled { opacity: .4; cursor: default; }
+#audio-player-directions .quiet-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.playlist-dialog,
+.choice-dialog,
+.confirm-dialog { width: min(380px, calc(100vw - 32px)); padding: 22px; color: var(--app-text); border: 1px solid var(--app-border); border-radius: 12px; background: var(--app-surface); box-shadow: 0 18px 54px rgb(0 0 0 / 50%); }
+.playlist-dialog::backdrop,
+.choice-dialog::backdrop,
+.confirm-dialog::backdrop { background: rgb(0 0 0 / 58%); }
+.playlist-dialog form { display: grid; gap: 10px; }
+.playlist-dialog h2,
+.choice-dialog h2,
+.confirm-dialog h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+.playlist-dialog label,
+.choice-dialog p,
+.confirm-dialog p { margin: 0; color: var(--app-muted); font-size: 13px; line-height: 1.5; }
+.playlist-dialog input { min-height: 38px; padding: 0 11px; color: var(--app-text); border: 1px solid var(--app-border); border-radius: 7px; background: var(--app-raised); font: inherit; }
+.playlist-dialog-actions,
+.choice-dialog-actions { margin-top: 12px; display: flex; justify-content: flex-end; gap: 8px; }
+.danger-button { min-height: 34px; padding: 0 11px; color: #fff; border: 0; border-radius: 7px; background: #b43e35; font-size: 12px; cursor: pointer; }
+#audio-player-directions dialog.playlist-dialog,
+#audio-player-directions dialog.choice-dialog,
+#audio-player-directions dialog.confirm-dialog { background: #fff; background-image: none; color: #242522; border-color: #d3d2cc; opacity: 1; }
+#audio-player-directions[data-theme="dark"] dialog.playlist-dialog,
+#audio-player-directions[data-theme="dark"] dialog.choice-dialog,
+#audio-player-directions[data-theme="dark"] dialog.confirm-dialog { background: #222421; background-image: none; color: #f0efe9; border-color: #4a4c47; }
+#audio-player-directions dialog.playlist-dialog input { background: #f0efeb; }
+#audio-player-directions[data-theme="dark"] dialog.playlist-dialog input { background: #30322f; }

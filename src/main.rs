@@ -6,13 +6,13 @@ use std::{
     io::BufReader,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use directories::ProjectDirs;
 use rand::RngExt;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
 const SUPPORTED_EXTENSIONS: &[&str] = &["mp3", "wav", "flac", "ogg", "m4a", "mp4"];
@@ -36,6 +36,8 @@ enum RepeatMode {
 #[serde(rename_all = "camelCase")]
 struct SavedState {
     playlist: Vec<PathBuf>,
+    playlists: Vec<SavedPlaylist>,
+    active_playlist_id: String,
     volume: f32,
     accent_light: String,
     accent_dark: String,
@@ -46,10 +48,24 @@ struct SavedState {
     repeat_mode: RepeatMode,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedPlaylist {
+    id: String,
+    name: String,
+    tracks: Vec<PathBuf>,
+}
+
 impl SavedState {
     fn defaults() -> Self {
         Self {
             playlist: Vec::new(),
+            playlists: vec![SavedPlaylist {
+                id: "default".into(),
+                name: "Saved playlist".into(),
+                tracks: Vec::new(),
+            }],
+            active_playlist_id: "default".into(),
             volume: 0.8,
             accent_light: DEFAULT_ACCENT.to_owned(),
             accent_dark: DEFAULT_ACCENT.to_owned(),
@@ -67,15 +83,26 @@ impl SavedState {
 struct TrackView {
     path: String,
     title: String,
-    artist: String,
     duration_secs: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaylistView {
+    id: String,
+    name: String,
+    track_count: usize,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PlaybackSnapshot {
     playlist: Vec<TrackView>,
+    playlists: Vec<PlaylistView>,
+    active_playlist_id: String,
+    playlist_name: String,
     current_index: Option<usize>,
+    current_title: Option<String>,
     playing: bool,
     position_secs: f64,
     duration_secs: Option<f64>,
@@ -96,7 +123,9 @@ struct Track {
 
 struct PlayerState {
     playlist: Vec<Track>,
-    current: Option<usize>,
+    playlists: Vec<SavedPlaylist>,
+    active_playlist_id: String,
+    current: Option<PathBuf>,
     _sink: Option<MixerDeviceSink>,
     player: Option<Player>,
     volume: f32,
@@ -120,9 +149,24 @@ struct AppState {
 
 impl PlayerState {
     fn new() -> Self {
-        let saved = load_saved();
-        let playlist: Vec<_> = saved
-            .playlist
+        let mut saved = load_saved();
+        if saved.playlists.is_empty() {
+            saved.playlists.push(SavedPlaylist {
+                id: "default".into(),
+                name: "Saved playlist".into(),
+                tracks: saved.playlist.clone(),
+            });
+        }
+        let active_index = saved
+            .playlists
+            .iter()
+            .position(|playlist| playlist.id == saved.active_playlist_id)
+            .unwrap_or(0);
+        let active_playlist_id = saved.playlists[active_index].id.clone();
+        let playlist: Vec<_> = saved.playlists[active_index]
+            .tracks
+            .iter()
+            .cloned()
             .into_iter()
             .filter(|path| path.exists())
             .map(|path| Track {
@@ -132,6 +176,8 @@ impl PlayerState {
             .collect();
         let mut state = Self {
             playlist,
+            playlists: saved.playlists,
+            active_playlist_id,
             current: None,
             _sink: None,
             player: None,
@@ -155,16 +201,13 @@ impl PlayerState {
             playing: false,
             position: Duration::ZERO,
             duration: None,
-            status: "Choose a track to start playing".into(),
+            status: String::new(),
         };
 
         match DeviceSinkBuilder::open_default_sink() {
             Ok(sink) => {
                 state.player = Some(Player::connect_new(&sink.mixer()));
                 state._sink = Some(sink);
-                if !state.playlist.is_empty() {
-                    state.status = format!("Playlist restored · {} tracks", state.playlist.len());
-                }
             }
             Err(error) => state.status = format!("Audio output unavailable: {error}"),
         }
@@ -174,14 +217,14 @@ impl PlayerState {
     fn snapshot(&mut self) -> PlaybackSnapshot {
         let ended = if let Some(player) = &self.player {
             self.position = player.get_pos();
-            self.playing && player.empty() && self.current.is_some() && !self.playlist.is_empty()
+            self.playing && player.empty() && self.current.is_some()
         } else {
             false
         };
         if ended {
             if self.repeat_mode == RepeatMode::One {
-                if let Some(current) = self.current {
-                    self.play_track(current);
+                if let Some(current) = self.current.clone() {
+                    self.play_path(current);
                 }
             } else if let Some(next) = self.next_index(true) {
                 self.play_track(next);
@@ -198,11 +241,35 @@ impl PlayerState {
                 .map(|track| TrackView {
                     path: track.path.to_string_lossy().into_owned(),
                     title: display_name(&track.path),
-                    artist: "Local file".into(),
                     duration_secs: track.duration.map(|duration| duration.as_secs_f64()),
                 })
                 .collect(),
-            current_index: self.current,
+            playlists: self
+                .playlists
+                .iter()
+                .map(|playlist| PlaylistView {
+                    id: playlist.id.clone(),
+                    name: playlist.name.clone(),
+                    track_count: if playlist.id == self.active_playlist_id {
+                        self.playlist.len()
+                    } else {
+                        playlist.tracks.len()
+                    },
+                })
+                .collect(),
+            active_playlist_id: self.active_playlist_id.clone(),
+            playlist_name: self
+                .playlists
+                .iter()
+                .find(|playlist| playlist.id == self.active_playlist_id)
+                .map(|playlist| playlist.name.clone())
+                .unwrap_or_else(|| "Saved playlist".into()),
+            current_index: self.current.as_ref().and_then(|current| {
+                self.playlist
+                    .iter()
+                    .position(|track| &track.path == current)
+            }),
+            current_title: self.current.as_ref().map(|path| display_name(path)),
             playing: self.playing,
             position_secs: self.position.as_secs_f64(),
             duration_secs: self.duration.map(|duration| duration.as_secs_f64()),
@@ -222,8 +289,13 @@ impl PlayerState {
         if playlist_len == 0 {
             return None;
         }
+        let current_index = self.current.as_ref().and_then(|current| {
+            self.playlist
+                .iter()
+                .position(|track| &track.path == current)
+        });
         if automatic && self.repeat_mode == RepeatMode::One {
-            return self.current;
+            return current_index;
         }
 
         if self.shuffle {
@@ -239,8 +311,8 @@ impl PlayerState {
                     return None;
                 }
                 self.shuffle_played.clear();
-                if let Some(current) = self.current.and_then(|index| self.playlist.get(index)) {
-                    self.shuffle_played.insert(current.path.clone());
+                if let Some(current) = &self.current {
+                    self.shuffle_played.insert(current.clone());
                 }
                 candidates = self
                     .playlist
@@ -251,17 +323,26 @@ impl PlayerState {
                     .collect();
             }
             if candidates.is_empty() {
-                return self.current;
+                return current_index;
             }
             let selected = rand::rng().random_range(0..candidates.len());
             return Some(candidates[selected]);
         }
 
-        match self.current {
+        match current_index {
             Some(index) if index + 1 < playlist_len => Some(index + 1),
             Some(_) if !automatic || self.repeat_mode == RepeatMode::All => Some(0),
             Some(_) => None,
             None => Some(0),
+        }
+    }
+
+    fn reset_shuffle_cycle(&mut self) {
+        self.shuffle_played.clear();
+        if self.shuffle {
+            if let Some(current) = &self.current {
+                self.shuffle_played.insert(current.clone());
+            }
         }
     }
 
@@ -277,6 +358,10 @@ impl PlayerState {
         let Some(path) = self.playlist.get(index).map(|track| track.path.clone()) else {
             return;
         };
+        self.play_path(path);
+    }
+
+    fn play_path(&mut self, path: PathBuf) {
         if self.shuffle {
             self.shuffle_played.insert(path.clone());
         }
@@ -292,19 +377,19 @@ impl PlayerState {
         {
             Ok(source) => {
                 self.duration = source.total_duration();
-                if let Some(track) = self.playlist.get_mut(index) {
+                if let Some(track) = self.playlist.iter_mut().find(|track| track.path == path) {
                     track.duration = self.duration;
                 }
                 player.append(source);
                 player.set_volume(self.volume);
                 player.play();
-                self.current = Some(index);
+                self.current = Some(path.clone());
                 self.position = Duration::ZERO;
                 self.playing = true;
-                self.status = format!("Playing · {}", display_name(&path));
+                self.status.clear();
             }
             Err(error) => {
-                self.current = Some(index);
+                self.current = Some(path.clone());
                 self.duration = None;
                 self.position = Duration::ZERO;
                 self.playing = false;
@@ -335,12 +420,22 @@ impl PlayerState {
     }
 
     fn saved_state(&self) -> SavedState {
+        let playlist: Vec<_> = self
+            .playlist
+            .iter()
+            .map(|track| track.path.clone())
+            .collect();
+        let mut playlists = self.playlists.clone();
+        if let Some(active) = playlists
+            .iter_mut()
+            .find(|playlist| playlist.id == self.active_playlist_id)
+        {
+            active.tracks = playlist.clone();
+        }
         SavedState {
-            playlist: self
-                .playlist
-                .iter()
-                .map(|track| track.path.clone())
-                .collect(),
+            playlist,
+            playlists,
+            active_playlist_id: self.active_playlist_id.clone(),
             volume: self.volume,
             accent_light: self.accent_light.clone(),
             accent_dark: self.accent_dark.clone(),
@@ -376,6 +471,195 @@ fn open_audio_files(state: State<'_, AppState>) -> Result<PlaybackSnapshot, Stri
 }
 
 #[tauri::command]
+fn open_audio_folder(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
+    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+        let mut files = Vec::new();
+        collect_audio_files(&folder, &mut files).map_err(|error| error.to_string())?;
+        let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+        inner.add_paths(files);
+        persist(&inner)?;
+        Ok(inner.snapshot())
+    } else {
+        let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+        Ok(inner.snapshot())
+    }
+}
+
+#[tauri::command]
+fn save_playlist(state: State<'_, AppState>, name: String) -> Result<PlaybackSnapshot, String> {
+    let name = validate_playlist_name(name)?;
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    if inner.playlists.iter().any(|playlist| {
+        playlist.id != inner.active_playlist_id && playlist.name.eq_ignore_ascii_case(&name)
+    }) {
+        return Err("A playlist with that name already exists".into());
+    }
+    let active_name = inner
+        .playlists
+        .iter()
+        .find(|playlist| playlist.id == inner.active_playlist_id)
+        .map(|playlist| playlist.name.clone());
+    if active_name.as_deref() != Some(&name) {
+        let id = new_playlist_id();
+        let tracks = inner
+            .playlist
+            .iter()
+            .map(|track| track.path.clone())
+            .collect();
+        inner.playlists.push(SavedPlaylist {
+            id: id.clone(),
+            name,
+            tracks,
+        });
+        inner.active_playlist_id = id;
+    }
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+#[tauri::command]
+fn create_playlist(state: State<'_, AppState>, name: String) -> Result<PlaybackSnapshot, String> {
+    let name = validate_playlist_name(name)?;
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    if inner
+        .playlists
+        .iter()
+        .any(|playlist| playlist.name.eq_ignore_ascii_case(&name))
+    {
+        return Err("A playlist with that name already exists".into());
+    }
+    let id = new_playlist_id();
+    let active_id = inner.active_playlist_id.clone();
+    let current_tracks = inner
+        .playlist
+        .iter()
+        .map(|track| track.path.clone())
+        .collect();
+    if let Some(active) = inner
+        .playlists
+        .iter_mut()
+        .find(|playlist| playlist.id == active_id)
+    {
+        active.tracks = current_tracks;
+    }
+    inner.playlists.push(SavedPlaylist {
+        id: id.clone(),
+        name,
+        tracks: Vec::new(),
+    });
+    inner.active_playlist_id = id;
+    inner.playlist.clear();
+    inner.reset_shuffle_cycle();
+    inner.status.clear();
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+#[tauri::command]
+fn switch_playlist(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaybackSnapshot, String> {
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    if playlist_id == inner.active_playlist_id {
+        return Ok(inner.snapshot());
+    }
+    let paths = inner
+        .playlists
+        .iter()
+        .find(|playlist| playlist.id == playlist_id)
+        .ok_or_else(|| "Playlist not found".to_owned())?
+        .tracks
+        .clone();
+    let active_id = inner.active_playlist_id.clone();
+    let current_tracks = inner
+        .playlist
+        .iter()
+        .map(|track| track.path.clone())
+        .collect();
+    if let Some(active) = inner
+        .playlists
+        .iter_mut()
+        .find(|playlist| playlist.id == active_id)
+    {
+        active.tracks = current_tracks;
+    }
+    inner.active_playlist_id = playlist_id;
+    inner.playlist = paths
+        .into_iter()
+        .filter(|path| path.exists())
+        .map(|path| Track {
+            duration: read_duration(&path),
+            path,
+        })
+        .collect();
+    inner.reset_shuffle_cycle();
+    inner.status.clear();
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+#[tauri::command]
+fn delete_playlist(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaybackSnapshot, String> {
+    let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
+    let removed_index = inner
+        .playlists
+        .iter()
+        .position(|playlist| playlist.id == playlist_id)
+        .ok_or_else(|| "Playlist not found".to_owned())?;
+    let deleting_active = inner.active_playlist_id == playlist_id;
+    inner.playlists.remove(removed_index);
+    if inner.playlists.is_empty() {
+        inner.playlists.push(SavedPlaylist {
+            id: "default".into(),
+            name: "Saved playlist".into(),
+            tracks: Vec::new(),
+        });
+    }
+    if deleting_active {
+        let next_index = removed_index.min(inner.playlists.len() - 1);
+        let next_playlist = &inner.playlists[next_index];
+        let next_id = next_playlist.id.clone();
+        let next_paths = next_playlist.tracks.clone();
+        inner.active_playlist_id = next_id;
+        inner.playlist = next_paths
+            .iter()
+            .filter(|path| path.exists())
+            .map(|path| Track {
+                duration: read_duration(path),
+                path: path.clone(),
+            })
+            .collect();
+        inner.reset_shuffle_cycle();
+        inner.status.clear();
+    }
+    persist(&inner)?;
+    Ok(inner.snapshot())
+}
+
+fn validate_playlist_name(name: String) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Playlist name cannot be empty".into());
+    }
+    if name.chars().count() > 60 {
+        return Err("Playlist name must be 60 characters or fewer".into());
+    }
+    Ok(name.to_owned())
+}
+
+fn new_playlist_id() -> String {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("playlist-{timestamp}")
+}
+
+#[tauri::command]
 fn add_dropped_files(
     state: State<'_, AppState>,
     paths: Vec<String>,
@@ -402,14 +686,14 @@ fn toggle_playback(state: State<'_, AppState>) -> Result<PlaybackSnapshot, Strin
             inner.play_track(first);
         }
     } else if let Some(player) = &inner.player {
-        if player.is_paused() {
+        if player.empty() {
+            if let Some(current) = inner.current.clone() {
+                inner.play_path(current);
+            }
+        } else if player.is_paused() {
             player.play();
             inner.playing = true;
-            inner.status = inner
-                .current
-                .and_then(|index| inner.playlist.get(index))
-                .map(|track| format!("Playing · {}", display_name(&track.path)))
-                .unwrap_or_else(|| "Playing".into());
+            inner.status.clear();
         } else {
             player.pause();
             inner.playing = false;
@@ -432,7 +716,13 @@ fn next_track(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
 fn previous_track(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
     let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
     if !inner.playlist.is_empty() {
-        let previous = inner.current.map_or(0, |index| {
+        let current_index = inner.current.as_ref().and_then(|current| {
+            inner
+                .playlist
+                .iter()
+                .position(|track| &track.path == current)
+        });
+        let previous = current_index.map_or(inner.playlist.len() - 1, |index| {
             if index == 0 {
                 inner.playlist.len() - 1
             } else {
@@ -479,20 +769,6 @@ fn remove_track(state: State<'_, AppState>, index: usize) -> Result<PlaybackSnap
         let removed_path = inner.playlist[index].path.clone();
         inner.playlist.remove(index);
         inner.shuffle_played.remove(&removed_path);
-        match inner.current {
-            Some(current) if current == index => {
-                if let Some(player) = &inner.player {
-                    player.clear();
-                }
-                inner.current = None;
-                inner.duration = None;
-                inner.position = Duration::ZERO;
-                inner.playing = false;
-                inner.status = "Track removed".into();
-            }
-            Some(current) if current > index => inner.current = Some(current - 1),
-            _ => {}
-        }
         persist(&inner)?;
     }
     Ok(inner.snapshot())
@@ -501,16 +777,9 @@ fn remove_track(state: State<'_, AppState>, index: usize) -> Result<PlaybackSnap
 #[tauri::command]
 fn clear_playlist(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String> {
     let mut inner = state.inner.lock().map_err(|error| error.to_string())?;
-    if let Some(player) = &inner.player {
-        player.clear();
-    }
     inner.playlist.clear();
-    inner.shuffle_played.clear();
-    inner.current = None;
-    inner.duration = None;
-    inner.position = Duration::ZERO;
-    inner.playing = false;
-    inner.status = "Playlist cleared".into();
+    inner.reset_shuffle_cycle();
+    inner.status.clear();
     persist(&inner)?;
     Ok(inner.snapshot())
 }
@@ -521,11 +790,7 @@ fn toggle_shuffle(state: State<'_, AppState>) -> Result<PlaybackSnapshot, String
     inner.shuffle = !inner.shuffle;
     inner.shuffle_played.clear();
     if inner.shuffle {
-        let current_path = inner
-            .current
-            .and_then(|index| inner.playlist.get(index))
-            .map(|track| track.path.clone());
-        if let Some(path) = current_path {
+        if let Some(path) = inner.current.clone() {
             inner.shuffle_played.insert(path);
         }
     }
@@ -608,6 +873,16 @@ fn load_saved() -> SavedState {
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
+    let playlists = value
+        .get("playlists")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    let active_playlist_id = value
+        .get("activePlaylistId")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("default")
+        .to_owned();
     let volume = value
         .get("volume")
         .and_then(serde_json::Value::as_f64)
@@ -650,6 +925,8 @@ fn load_saved() -> SavedState {
 
     SavedState {
         playlist,
+        playlists,
+        active_playlist_id,
         volume,
         accent_light,
         accent_dark,
@@ -711,6 +988,21 @@ fn is_supported(path: &Path) -> bool {
         })
 }
 
+fn collect_audio_files(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut entries = fs::read_dir(folder)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            collect_audio_files(&path, files)?;
+        } else if file_type.is_file() && is_supported(&path) {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
 fn display_name(path: &Path) -> String {
     path.file_stem()
         .and_then(|name| name.to_str())
@@ -739,7 +1031,12 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             open_audio_files,
+            open_audio_folder,
             add_dropped_files,
+            save_playlist,
+            create_playlist,
+            switch_playlist,
+            delete_playlist,
             play_track,
             toggle_playback,
             next_track,

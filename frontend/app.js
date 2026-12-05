@@ -2,6 +2,7 @@ const { invoke } = window.__TAURI__.core;
 const root = document.getElementById("audio-player-directions");
 const playerElement = root.querySelector("[data-player]");
 const trackList = root.querySelector("[data-track-list]");
+const playlistsList = root.querySelector("[data-playlists]");
 const shuffleButton = root.querySelector('[data-action="shuffle"]');
 const repeatButton = root.querySelector('[data-action="repeat"]');
 const repeatOneIndicator = root.querySelector("[data-repeat-one]");
@@ -15,6 +16,11 @@ const fontChoice = document.getElementById("font-choice");
 const fontSizeChoice = document.getElementById("font-size-choice");
 const typographyToggle = root.querySelector("[data-typography-toggle]");
 const typographyPanel = root.querySelector("[data-typography-panel]");
+const playlistDialog = document.querySelector("[data-playlist-dialog]");
+const playlistForm = document.querySelector("[data-playlist-form]");
+const playlistNameInput = document.getElementById("playlist-name-input");
+const addDialog = document.querySelector("[data-add-dialog]");
+const confirmDialog = document.querySelector("[data-confirm-dialog]");
 const fontStacks = {
   "Segoe UI": '"Segoe UI", Inter, system-ui, sans-serif',
   Arial: "Arial, sans-serif",
@@ -27,6 +33,9 @@ const fontStacks = {
 };
 let state = null;
 let trackSignature = "";
+let playlistsSignature = "";
+let playlistDialogMode = "create";
+let pendingConfirmation = null;
 
 function formatTime(seconds) {
   if (!Number.isFinite(seconds)) return "--:--";
@@ -42,7 +51,7 @@ function searchMatches(playlist) {
   const query = playlistSearch.value.trim().toLocaleLowerCase();
   return playlist
     .map((track, index) => ({ track, index }))
-    .filter(({ track }) => !query || `${track.title} ${track.artist}`.toLocaleLowerCase().includes(query));
+    .filter(({ track }) => !query || track.title.toLocaleLowerCase().includes(query));
 }
 
 function makeTrackRow(track, index) {
@@ -65,10 +74,7 @@ function makeTrackRow(track, index) {
   const title = document.createElement("span");
   title.className = "track-title";
   title.textContent = track.title;
-  const artist = document.createElement("span");
-  artist.className = "track-artist";
-  artist.textContent = track.artist;
-  copy.append(title, artist);
+  copy.append(title);
 
   const duration = document.createElement("span");
   duration.className = "track-time";
@@ -86,7 +92,50 @@ function makeTrackRow(track, index) {
   return row;
 }
 
+function makePlaylistButton(playlist) {
+  const item = document.createElement("div");
+  item.className = "rail-playlist-item";
+  const button = document.createElement("button");
+  button.className = "rail-playlist";
+  button.type = "button";
+  button.dataset.playlistSelect = playlist.id;
+  const name = document.createElement("span");
+  name.className = "rail-playlist-name";
+  name.textContent = playlist.name;
+  const count = document.createElement("span");
+  count.className = "rail-count";
+  count.textContent = trackCount(playlist.trackCount);
+  button.append(name, count);
+  const remove = document.createElement("button");
+  remove.className = "rail-playlist-delete";
+  remove.type = "button";
+  remove.dataset.playlistDelete = playlist.id;
+  remove.setAttribute("aria-label", `Remove ${playlist.name}`);
+  remove.title = "Remove playlist";
+  remove.textContent = "×";
+  item.append(button, remove);
+  return item;
+}
+
+function openPlaylistDialog(mode) {
+  playlistDialogMode = mode;
+  playlistForm.reset();
+  document.querySelector("[data-playlist-dialog-title]").textContent = mode === "save" ? "Save playlist" : "New playlist";
+  document.querySelector("[data-playlist-submit]").textContent = mode === "save" ? "Save" : "Create";
+  playlistDialog.showModal();
+  playlistNameInput.focus();
+}
+
+function askConfirmation(title, message, confirmLabel, action) {
+  document.querySelector("[data-confirm-title]").textContent = title;
+  document.querySelector("[data-confirm-message]").textContent = message;
+  document.querySelector("[data-confirm-accept]").textContent = confirmLabel;
+  pendingConfirmation = action;
+  confirmDialog.showModal();
+}
+
 function applyAppearance(snapshot) {
+  root.dataset.theme = snapshot.darkTheme ? "dark" : "light";
   playerElement.style.setProperty("--player-accent", snapshot.accent);
   root.style.setProperty("--player-font-family", fontStacks[snapshot.fontFamily] ?? fontStacks["Segoe UI"]);
   root.style.setProperty("--player-font-scale", String(snapshot.fontSize / 13));
@@ -102,6 +151,15 @@ function render(snapshot, updateAppearance = true) {
   const count = trackCount(snapshot.playlist.length);
   root.querySelectorAll("[data-playlist-count]").forEach((node) => {
     node.textContent = count;
+  });
+  root.querySelector("[data-playlist-name]").textContent = snapshot.playlistName;
+  const playlistsKey = JSON.stringify(snapshot.playlists.map(({ id, name, trackCount }) => [id, name, trackCount]));
+  if (playlistsKey !== playlistsSignature) {
+    playlistsList.replaceChildren(...snapshot.playlists.map(makePlaylistButton));
+    playlistsSignature = playlistsKey;
+  }
+  playlistsList.querySelectorAll("[data-playlist-select]").forEach((button) => {
+    button.setAttribute("aria-current", String(button.dataset.playlistSelect === snapshot.activePlaylistId));
   });
   emptyState.hidden = snapshot.playlist.length > 0;
   const matches = searchMatches(snapshot.playlist);
@@ -139,9 +197,7 @@ function render(snapshot, updateAppearance = true) {
     else select.removeAttribute("aria-current");
   });
 
-  const current = snapshot.currentIndex == null ? null : snapshot.playlist[snapshot.currentIndex];
-  root.querySelector("[data-current-title]").textContent = current?.title ?? "Nothing playing";
-  root.querySelector("[data-current-artist]").textContent = current?.artist ?? "Choose a track";
+  root.querySelector("[data-current-title]").textContent = snapshot.currentTitle ?? "Nothing playing";
   root.querySelector("[data-play-label]").textContent = snapshot.playing ? "Pause" : "Play";
 
   const seek = root.querySelector("[data-seek]");
@@ -172,8 +228,41 @@ document.addEventListener("click", (event) => {
     button.setAttribute("aria-expanded", String(open));
   } else if (button.matches('[data-action="shuffle"]')) command("toggle_shuffle");
   else if (button.matches('[data-action="repeat"]')) command("cycle_repeat_mode");
-  else if (button.matches("[data-add-files]")) command("open_audio_files");
-  else if (button.matches("[data-clear-playlist]")) command("clear_playlist");
+  else if (button.matches("[data-create-playlist]")) {
+    openPlaylistDialog("create");
+  } else if (button.matches("[data-save-playlist]")) {
+    openPlaylistDialog("save");
+  } else if (button.matches("[data-playlist-select]")) {
+    command("switch_playlist", { playlistId: button.dataset.playlistSelect });
+  } else if (button.matches("[data-playlist-delete]")) {
+    const playlist = (state?.playlists ?? []).find(({ id }) => id === button.dataset.playlistDelete);
+    if (playlist) {
+      askConfirmation("Remove playlist?", `“${playlist.name}” and its saved track list will be removed.`, "Remove", () => {
+        command("delete_playlist", { playlistId: playlist.id });
+      });
+    }
+  } else if (button.matches("[data-add-open]")) addDialog.showModal();
+  else if (button.matches("[data-add-folder]")) {
+    addDialog.close();
+    command("open_audio_folder");
+  }
+  else if (button.matches("[data-cancel-playlist]")) playlistDialog.close();
+  else if (button.matches("[data-add-files]")) {
+    addDialog.close();
+    command("open_audio_files");
+  } else if (button.matches("[data-clear-playlist]")) {
+    askConfirmation("Clear playlist?", `Remove all tracks from “${state?.playlistName ?? "this playlist"}”?`, "Clear playlist", () => {
+      command("clear_playlist");
+    });
+  } else if (button.matches("[data-confirm-cancel]")) {
+    pendingConfirmation = null;
+    confirmDialog.close();
+  } else if (button.matches("[data-confirm-accept]")) {
+    const action = pendingConfirmation;
+    pendingConfirmation = null;
+    confirmDialog.close();
+    action?.();
+  }
   else if (button.matches("[data-remove-track]")) {
     const row = button.closest(".track-row");
     command("remove_track", { index: Number(row.dataset.trackIndex) });
@@ -183,6 +272,17 @@ document.addEventListener("click", (event) => {
   } else if (button.matches('[data-action="toggle"]')) command("toggle_playback");
   else if (button.matches('[data-action="next"]')) command("next_track");
   else if (button.matches('[data-action="previous"]')) command("previous_track");
+});
+
+playlistForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = playlistNameInput.value.trim();
+  if (!name) {
+    playlistNameInput.focus();
+    return;
+  }
+  playlistDialog.close();
+  command(playlistDialogMode === "save" ? "save_playlist" : "create_playlist", { name });
 });
 
 root.querySelector("[data-seek]").addEventListener("change", (event) => {

@@ -25,7 +25,6 @@
               </label>
               <label>Accent <input id="accent-choice" type="color" value="#bf5420" aria-label="Accent color" /></label>
               <button class="typography-toggle" type="button" data-typography-toggle aria-controls="typography-panel" aria-expanded="false" title="Choose font and size">Aa</button>
-              <span class="topbar-note">LOCAL LIBRARY</span>
             </div>
             <div class="typography-panel" id="typography-panel" data-typography-panel hidden>
               <label for="font-choice">Font</label>
@@ -59,30 +58,32 @@
                 <span class="rail-glyph" aria-hidden="true">▦</span>Library
               </button>
               <div class="rail-divider" aria-hidden="true"></div>
-              <p class="rail-label eyebrow">PLAYLISTS</p>
-              <div class="rail-playlist">
-                Saved playlist
-                <span class="rail-count" data-playlist-count>0 tracks</span>
+              <div class="rail-playlists-heading">
+                <p class="rail-label eyebrow">PLAYLISTS</p>
+                <button class="rail-add" type="button" data-create-playlist title="New playlist" aria-label="New playlist">+</button>
               </div>
-              <p class="rail-saved">Saved on this device</p>
+              <div class="rail-playlists" data-playlists></div>
             </aside>
 
             <main class="library-main">
               <div class="page-heading">
                 <div>
                   <p class="eyebrow">PLAYLIST</p>
-                  <h2>Saved playlist</h2>
-                  <div class="subtle"><span data-playlist-count>0 tracks</span> · saved on this device</div>
+                  <h2 data-playlist-name>Saved playlist</h2>
+                  <div class="subtle"><span data-playlist-count>0 tracks</span></div>
                 </div>
                 <div class="page-heading-actions">
                   <input class="playlist-search" type="search" data-playlist-search placeholder="Search playlist" aria-label="Search playlist; press Enter to play the first match" />
-                  <button class="add-button" type="button" data-add-files><span class="plus" aria-hidden="true">+</span>Add tracks</button>
+                  <button class="secondary-button" type="button" data-save-playlist>Save playlist</button>
+                  <button class="quiet-button" type="button" data-clear-playlist aria-label="Clear playlist" title="Clear playlist">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
+                  </button>
+                  <button class="add-button" type="button" data-add-open><span class="plus" aria-hidden="true">+</span>Add tracks</button>
                 </div>
               </div>
 
               <div class="track-head" aria-hidden="true">
-                <span>#</span><span>TITLE</span>
-                <span class="track-head-actions"><span>DURATION</span><button class="clear-button" type="button" data-clear-playlist>Clear playlist</button></span>
+                <span>#</span><span>TITLE</span><span class="track-duration-heading">DURATION</span>
               </div>
               <ol class="track-list" data-track-list aria-label="Saved playlist"></ol>
               <p class="empty-state" data-empty>Your library is empty. Add audio files to start a playlist.</p>
@@ -97,7 +98,6 @@
               <div class="mini-art" aria-hidden="true">♫</div>
               <div class="now-copy">
                 <strong data-current-title>Nothing playing</strong>
-                <span data-current-artist>Choose a track</span>
               </div>
             </div>
             <div class="playback">
@@ -122,6 +122,33 @@
             <label class="volume"><span>Volume</span><input type="range" min="0" max="100" value="80" data-volume aria-label="Volume" /></label>
           </footer>
         </div>
+        <dialog class="playlist-dialog" data-playlist-dialog>
+          <form data-playlist-form>
+            <h2 data-playlist-dialog-title>New playlist</h2>
+            <label for="playlist-name-input">Playlist name</label>
+            <input id="playlist-name-input" name="name" type="text" maxlength="60" required autocomplete="off" />
+            <div class="playlist-dialog-actions">
+              <button class="secondary-button" type="button" data-cancel-playlist>Cancel</button>
+              <button class="add-button" type="submit" data-playlist-submit>Save</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog class="choice-dialog" data-add-dialog>
+          <h2>Add audio</h2>
+          <p>Choose audio files or a folder to scan.</p>
+          <div class="choice-dialog-actions">
+            <button class="secondary-button" type="button" data-add-files>Choose files</button>
+            <button class="add-button" type="button" data-add-folder>Choose folder</button>
+          </div>
+        </dialog>
+        <dialog class="confirm-dialog" data-confirm-dialog>
+          <h2 data-confirm-title>Confirm</h2>
+          <p data-confirm-message></p>
+          <div class="choice-dialog-actions">
+            <button class="secondary-button" type="button" data-confirm-cancel>Cancel</button>
+            <button class="danger-button" type="button" data-confirm-accept>Confirm</button>
+          </div>
+        </dialog>
       </section>
     </div>
     <script src="./app.js"></script>
